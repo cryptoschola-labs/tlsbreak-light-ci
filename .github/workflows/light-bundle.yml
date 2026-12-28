@@ -1,0 +1,309 @@
+#  ▗▄▄▄▄▄▖
+#  █  C  █   TLSbreak · TLS Challenge Lab
+#  █ ━━━ █   by CryptoSchola
+#  █  S  █   Personal licence: no sharing or resale (see docs/LICENSE)
+#  ▝▀▀▀▀▀▘
+#
+name: light-bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "quick (static + mock + ubuntu x64) | full (everything)"
+        type: choice
+        options: [full, quick]
+        default: full
+      mock_first:
+        description: "mock: visit the first N menu entries (empty = all)"
+        default: ""
+      browser_first:
+        description: "browser: menu entries driven inside the workstation (>=4 covers the openssl challenge)"
+        default: "4"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: light-bundle
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  SCOPE: ${{ github.event.inputs.scope || 'full' }}
+  KNOWN_ISSUES_ALL: ""
+  KNOWN_ISSUES_NON_LINUX: "keygen"
+
+jobs:
+  static:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash # Git Bash on Windows
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Download the published bundle
+        run: gh release download light-bundle -R "$GITHUB_REPOSITORY" -D out && cat out/manifest.txt
+      - name: shellcheck (macOS)
+        if: runner.os == 'macOS'
+        run: brew install shellcheck || true
+      - name: Static checks under the default bash
+        env:
+          LIGHT_LIST: out/light_list.txt
+        run: bash test/ci/static_checks.sh out/light.zip light
+      - name: Static checks under macOS /bin/bash 3.2
+        if: runner.os == 'macOS'
+        env:
+          LIGHT_LIST: out/light_list.txt
+        run: /bin/bash test/ci/static_checks.sh out/light.zip light
+
+  mock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the published bundle
+        run: gh release download light-bundle -R "$GITHUB_REPOSITORY" -D out && cat out/manifest.txt
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - name: Extract
+        run: mkdir -p bundle && unzip -q out/light.zip -d bundle
+      - name: Drive run.sh --docker (mocked docker)
+        env:
+          KNOWN_ISSUES: ${{ env.KNOWN_ISSUES_ALL }}
+          FIRST: ${{ github.event.inputs.mock_first }}
+        run: |
+          args=(--bundle bundle --mode mock --log-dir logs)
+          [ -n "$FIRST" ] && args+=(--first "$FIRST")
+          bash test/ci/drive_run_challenges.sh "${args[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mock-logs
+          path: logs/
+          retention-days: 14
+
+  real-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON((github.event.inputs.scope || 'full') == 'quick' && '["ubuntu-24.04"]' || '["ubuntu-24.04","ubuntu-22.04","ubuntu-24.04-arm","ubuntu-22.04-arm"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the published bundle
+        run: gh release download light-bundle -R "$GITHUB_REPOSITORY" -D out && cat out/manifest.txt
+      - name: Extract
+        run: mkdir -p bundle && unzip -q out/light.zip -d bundle
+      - name: Drive run.sh --docker (rootful Docker, whole light menu)
+        env:
+          KNOWN_ISSUES: ${{ env.KNOWN_ISSUES_ALL }}
+        run: bash test/ci/drive_run_challenges.sh --bundle bundle --mode real --log-dir logs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: real-logs-${{ matrix.runner }}
+          path: logs/
+          retention-days: 14
+
+  real-windows:
+    if: (github.event.inputs.scope || 'full') != 'quick'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    env:
+      WSL_UTF8: "1" # wsl.exe prints UTF-16 otherwise
+    steps:
+      - name: Keep LF line endings (the scripts run in bash)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Download the published bundle
+        shell: bash
+        run: gh release download light-bundle -R "$GITHUB_REPOSITORY" -D out && cat out/manifest.txt
+      - name: Install Ubuntu in WSL2
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          wsl --update --web-download
+          wsl --set-default-version 2
+          wsl --install -d Ubuntu-24.04 --no-launch --web-download
+          wsl -l -v
+          wsl -d Ubuntu-24.04 -u root -- uname -a
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Drive run.sh --docker inside WSL (Docker Engine in the distro)
+        shell: pwsh
+        run: |
+          $env:KNOWN_ISSUES = $env:KNOWN_ISSUES_ALL
+          $env:WSLENV = "KNOWN_ISSUES/u"
+          wsl -d Ubuntu-24.04 -u root --cd "$env:GITHUB_WORKSPACE" -- bash test/ci/wsl_real_run.sh out/light.zip logs
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: real-logs-${{ matrix.runner }}
+          path: logs/
+          retention-days: 14
+
+  browser:
+    if: (github.event.inputs.scope || 'full') != 'quick'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the published bundle
+        run: gh release download light-bundle -R "$GITHUB_REPOSITORY" -D out && cat out/manifest.txt
+      - name: Extract
+        run: mkdir -p bundle && unzip -q out/light.zip -d bundle
+      - name: Drive run.sh --browser (builds the workstation image, then drives it)
+        env:
+          BUILD_TIMEOUT: "10800"
+          FIRST: ${{ github.event.inputs.browser_first || '4' }}
+        run: bash test/ci/drive_run_in_browser.sh --bundle bundle --first "$FIRST" --log-dir logs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: browser-logs-${{ matrix.runner }}
+          path: logs/
+          retention-days: 14
+
+  build-workstation:
+    if: (github.event.inputs.scope || 'full') != 'quick'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Download the published bundle
+        run: gh release download light-bundle -R "$GITHUB_REPOSITORY" -D out && cat out/manifest.txt
+      - name: Extract
+        run: mkdir -p bundle && unzip -q out/light.zip -d bundle
+      - name: Build the light workstation image (amd64, native BuildKit)
+        run: |
+          cd bundle
+          DOCKER_BUILDKIT=1 docker build --build-arg LAB_TIER=light \
+            -t tls-lab-workstation-light:latest - < support/Dockerfile.workstation
+          docker image inspect tls-lab-workstation-light:latest \
+            --format 'built: {{.Id}} {{.Architecture}} size={{.Size}}'
+      - name: Save it for the macOS leg
+        run: |
+          docker save tls-lab-workstation-light:latest | gzip -1 > workstation-light-amd64.tar.gz
+          ls -la workstation-light-amd64.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workstation-light-amd64
+          path: workstation-light-amd64.tar.gz
+          retention-days: 7
+
+  browser-macos:
+    if: (github.event.inputs.scope || 'full') != 'quick'
+    needs: build-workstation
+    runs-on: macos-15-intel
+    continue-on-error: true
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the published bundle
+        run: gh release download light-bundle -R "$GITHUB_REPOSITORY" -D out && cat out/manifest.txt
+      - name: Start colima (macOS stand-in for Docker Desktop)
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          brew install colima docker qemu >/dev/null
+          colima start --vm-type vz --cpu 2 --memory 8 --disk 80 --mount "$HOME:w" 2>&1 | tail -20
+          docker info --format 'engine: {{.ServerVersion}} {{.OSType}}/{{.Architecture}}'
+      - name: Download the prebuilt workstation image
+        uses: actions/download-artifact@v7
+        with:
+          name: workstation-light-amd64
+      - name: Load it into colima (skips the ~45-min QEMU build)
+        run: |
+          gunzip -c workstation-light-amd64.tar.gz | docker load
+          docker image inspect tls-lab-workstation-light:latest \
+            --format 'loaded: {{.Id}} {{.Architecture}}'
+      - name: Extract (ditto, as Archive Utility does)
+        run: mkdir -p bundle && ditto -x -k out/light.zip bundle
+      - name: Drive run.sh --browser (reuses the loaded image, no build)
+        env:
+          BUILD_TIMEOUT: "1800"
+          FIRST: ${{ github.event.inputs.browser_first || '4' }}
+        run: /bin/bash test/ci/drive_run_in_browser.sh --bundle bundle --first "$FIRST" --log-dir logs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: browser-logs-macos-15-intel
+          path: logs/
+          retention-days: 14
+
+  preflight-macos:
+    if: (github.event.inputs.scope || 'full') != 'quick'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the published bundle
+        run: gh release download light-bundle -R "$GITHUB_REPOSITORY" -D out && cat out/manifest.txt
+      - name: Extract (ditto, as Archive Utility does)
+        run: mkdir -p bundle && ditto -x -k out/light.zip bundle
+      - name: run.sh --browser preflight (no Docker)
+        run: |
+          cd bundle
+          if grep -q 'LAB_PREFLIGHT' run.sh --browser; then
+            LAB_PREFLIGHT=1 /bin/bash ./run.sh --browser
+          else
+            echo "::warning::published bundle's run.sh --browser predates LAB_PREFLIGHT; syntax-checking only (republish to enable the full preflight)"
+            /bin/bash -n ./run.sh --browser
+          fi
+
+  browser-windows:
+    if: (github.event.inputs.scope || 'full') != 'quick'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    env:
+      WSL_UTF8: "1"
+    steps:
+      - name: Keep LF line endings (the scripts run in bash)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Download the published bundle
+        shell: bash
+        run: gh release download light-bundle -R "$GITHUB_REPOSITORY" -D out && cat out/manifest.txt
+      - name: Install Ubuntu in WSL2
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          wsl --update --web-download
+          wsl --set-default-version 2
+          wsl --install -d Ubuntu-24.04 --no-launch --web-download
+          wsl -l -v
+          wsl -d Ubuntu-24.04 -u root -- uname -a
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Drive run.sh --browser inside WSL (Mode C)
+        shell: pwsh
+        run: |
+          $env:CI_FIRST = "${{ github.event.inputs.browser_first || '4' }}"
+          $env:BUILD_TIMEOUT = "10800"
+          $env:WSLENV = "CI_FIRST/u:BUILD_TIMEOUT/u"
+          wsl -d Ubuntu-24.04 -u root --cd "$env:GITHUB_WORKSPACE" -- bash test/ci/wsl_browser_run.sh out/light.zip logs
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: browser-logs-${{ matrix.runner }}
+          path: logs/
+          retention-days: 14
