@@ -15,6 +15,7 @@ LOGS="$(cd "$LOGS" && pwd)"
 echo "WSL kernel: $(uname -r)"
 
 export DEBIAN_FRONTEND=noninteractive
+# shellcheck disable=SC2015
 apt-get update -qq >/dev/null &&
     apt-get install -y -qq docker.io docker-buildx unzip sudo >/dev/null ||
     {

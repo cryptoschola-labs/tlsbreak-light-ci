@@ -50,6 +50,7 @@ done
     DRIVER_ARGS="--first"
     IDS=2
 }
+# shellcheck disable=SC2015
 [ -n "$BUNDLE" ] && [ -f "$BUNDLE/support/run_browser.sh" ] || {
     echo "--bundle <dir with support/run_browser.sh> required" >&2
     exit 2
@@ -87,6 +88,7 @@ fi
 SHIM="$(mktemp -d)"
 OPENED="$SHIM/opened.log"
 for b in open xdg-open; do
+    # shellcheck disable=SC2016
     printf '#!/bin/sh\necho "$0 $*" >>"%s"\n' "$OPENED" >"$SHIM/$b"
     chmod +x "$SHIM/$b"
 done
@@ -123,6 +125,7 @@ fi
 
 if curl -fsS "$URL/" 2>/dev/null | grep -q 'lab-branding.js'; then pass "page is the lab's KasmVNC (branding injected)"; else failc "page at $URL lacks lab-branding.js"; fi
 if grep -q "$URL" "$OPENED" 2>/dev/null; then pass "launcher opened the URL: $(head -1 "$OPENED")"; else failc "launcher never tried to open $URL"; fi
+# shellcheck disable=SC2015
 [ "$(dk inspect -f '{{.HostConfig.Privileged}}' "$C" 2>/dev/null)" = true ] &&
     pass "container is --privileged" || failc "container is not --privileged"
 pb="$(dk inspect -f '{{json .HostConfig.PortBindings}}' "$C" 2>/dev/null)"
@@ -170,6 +173,7 @@ for _ in $(seq 1 60); do
     }
     sleep 1
 done
+# shellcheck disable=SC2015
 [ "$gone" = 1 ] && pass "launcher exited on Ctrl-C" || {
     failc "launcher still running 60s after Ctrl-C"
     kill -KILL -- "-$RIB" 2>/dev/null
@@ -178,6 +182,7 @@ if dk ps -a --format '{{.Names}}' | grep -qx "$C"; then
     failc "container $C left behind"
     dk rm -fv "$C" >/dev/null 2>&1
 else pass "container torn down"; fi
+# shellcheck disable=SC2015
 grep -q 'nothing left running' "$RLOG" && pass "launcher printed its teardown message" || failc "no teardown message in run_in_browser.log"
 rm -rf "$SHIM"
 finish

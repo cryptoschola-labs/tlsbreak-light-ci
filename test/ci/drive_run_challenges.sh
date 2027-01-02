@@ -56,6 +56,7 @@ while [ $# -gt 0 ]; do
         ;;
     esac
 done
+# shellcheck disable=SC2015
 [ -n "$BUNDLE" ] && [ -f "$BUNDLE/run.sh" ] && [ -f "$BUNDLE/support/run_docker.sh" ] || {
     echo "--bundle <dir with run.sh + support/run_docker.sh> required" >&2
     exit 2
@@ -144,7 +145,7 @@ done
 
 log "bundle: $BUNDLE"
 log "mode:   $MODE   host: $(uname -s)   bash: $BASH_VERSION   launcher: $LAUNCH_DESC"
-log "menu:   ${#MENU_ARR[@]} entries; visiting: $(echo $IDS | wc -w | tr -d ' ')"
+log "menu:   ${#MENU_ARR[@]} entries; visiting: $(echo "$IDS" | wc -w | tr -d ' ')"
 log "logs:   $LOG_DIR"
 [ -n "$KNOWN_ISSUES" ] && log "known issues tolerated: $KNOWN_ISSUES"
 if [ "$MODE" = real ] && sudo docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qE '^tls-lab-(server|client|validator)$'; then
@@ -206,6 +207,7 @@ CTL="$WORK/stdin.ctl"
 : >"$CTL"
 RUN_PID=""
 FEED_PID=""
+# shellcheck disable=SC2317
 cleanup() {
     set +e
     if [ -n "$RUN_PID" ] && kill -0 "$RUN_PID" 2>/dev/null; then
@@ -386,14 +388,15 @@ else
     if [ "$rc" = 0 ]; then pass "'q' exits 0"; else failc "'q' exited $rc"; fi
 fi
 RUN_PID=""
+# shellcheck disable=SC2015
 since | grep -q 'Done. Bye.' && pass "teardown banner shown" || failc "no 'Done. Bye.' after 'q'"
 
 left="$(dk ps -a --filter 'name=tls-lab-' --format '{{.Names}}' 2>/dev/null | grep -E '^tls-lab-(server|client|validator)$' || true)"
-if [ -z "$left" ]; then pass "no lab containers left"; else failc "containers left behind: $(echo $left)"; fi
+if [ -z "$left" ]; then pass "no lab containers left"; else failc "containers left behind: $(echo "$left" | tr '\n' ' ')"; fi
 if dk network inspect tls-lab-net >/dev/null 2>&1; then failc "tls-lab-net network left behind"; else pass "tls-lab-net removed"; fi
 if [ "$MODE" = mock ] && [ -f "$WORK/identity_dirs" ]; then
     stale=""
-    for d in $(sort -u "$WORK/identity_dirs"); do [ -e "$d" ] && stale="$stale $d"; done
+    while read -r d; do [ -e "$d" ] && stale="$stale $d"; done < <(sort -u "$WORK/identity_dirs")
     if [ -z "$stale" ]; then pass "identity temp dirs removed"; else failc "identity temp dirs left:$stale"; fi
 fi
 

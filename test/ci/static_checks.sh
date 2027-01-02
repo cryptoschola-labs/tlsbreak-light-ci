@@ -50,6 +50,7 @@ echo "== static checks: $BUNDLE_IN (tier=$TIER, bash $BASH_VERSION, $(uname -s))
 for f in README.txt run.sh; do
     check "ships $f" test -f "$B/$f"
 done
+# shellcheck disable=SC2016
 check "run.sh is the only root launcher" sh -c '! ls "$1"/run_*.sh >/dev/null 2>&1' _ "$B"
 for f in run_docker.sh run_browser.sh run_wireshark.sh solve_incomplete.sh \
     container_arpspoof.py install_host_deps.sh check_requirements.sh \
@@ -94,11 +95,13 @@ fi
 for f in CLAUDE.md assets wordlists wordlist.txt challenges.sh Cargo.toml keys; do
     check "does not ship $f" test ! -e "$B/$f"
 done
+# shellcheck disable=SC2016
 check "no internal instructor docs leak" sh -c \
     '! find "$1" -type f \( -name known-traps.md -o -name claude-md-details.md \
         -o -name variants.md -o -name challenges.md -o -name complex-challenges.md \
         -o -name wireshark-hints.md -o -name meta-challenges.md -o -name "podman-*.md" \
         -o -name porting-history.md -o -name "*.tex" \) | grep -q .' _ "$B"
+# shellcheck disable=SC2016
 check "no private key material (*_priv.bin, *.key.pem)" \
     sh -c '! find "$1" \( -name "*_priv.bin" -o -name "*.key.pem" \) | grep -q .' _ "$B"
 
@@ -106,16 +109,20 @@ for s in "$B"/*.sh "$B"/support/*.sh; do
     [ -f "$s" ] || continue
     n="$(basename "$s")"
     check "bash -n $n" bash -n "$s"
+    # shellcheck disable=SC2016
     check "$n has no CRLF" sh -c '! LC_ALL=C grep -q "$(printf "\r")" "$1"' _ "$s"
 done
 
 META_LINE="$(grep -m1 '^CHALLENGE_META=(' "$B/run.sh" || true)"
+# shellcheck disable=SC2016
 check "CHALLENGE_META placeholder was substituted" sh -c 'test -n "$1" && ! printf %s "$1" | grep -q __CHALLENGE_META__' _ "$META_LINE"
 NIDS="$(printf '%s' "$META_LINE" | sed 's/^CHALLENGE_META=(\(.*\))$/\1/' | tr ' ' '\n' | grep -c ':')"
 echo "        menu has $NIDS challenges"
+# shellcheck disable=SC2016
 check "menu entries are id:level:tls" sh -c \
     'printf %s "$1" | sed "s/^CHALLENGE_META=(\(.*\))$/\1/" | tr " " "\n" | grep . | grep -vqE "^[a-z0-9_]+:([1-4]|meta):[a-z0-9]+$" && exit 1 || exit 0' _ "$META_LINE"
 if [ "$TIER" = light ]; then
+    # shellcheck disable=SC2016
     check "light menu has no meta_* challenge" sh -c '! printf %s "$1" | grep -q "meta_"' _ "$META_LINE"
     if [ -n "${LIGHT_LIST:-}" ] && [ -f "$LIGHT_LIST" ]; then
         want="$(grep -vE '^[[:space:]]*(#|$)' "$LIGHT_LIST" | sed 's/[[:space:]]//g' | sort)"
@@ -129,8 +136,10 @@ elif [ -n "${CHALLENGES_SH:-}" ] && [ -f "$CHALLENGES_SH" ]; then
 fi
 
 for L in run.sh support/run_docker.sh; do
+    # shellcheck disable=SC2016
     check "no __KEYGEN_PAYLOAD__ blob in $L" \
         sh -c '! grep -q "__KEYGEN_PAYLOAD" "$1"' _ "$B/$L"
+    # shellcheck disable=SC2016
     check "$L has no base64-decode-and-exec of an embedded binary" \
         sh -c '! grep -Eq "base64 -d .*KEYGEN|chmod \\+x .*KEYGEN" "$1"' _ "$B/$L"
     check "$L rotates keys via the server image's --keygen mode" \
