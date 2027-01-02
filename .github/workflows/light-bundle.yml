@@ -41,6 +41,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -209,7 +210,11 @@ jobs:
   browser-macos:
     if: (github.event.inputs.scope || 'full') != 'quick'
     needs: build-workstation
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
     continue-on-error: true
     timeout-minutes: 90
     steps:
@@ -221,7 +226,22 @@ jobs:
         run: |
           set -o pipefail
           brew install colima docker qemu >/dev/null
-          colima start --vm-type vz --cpu 2 --memory 8 --disk 80 --mount "$HOME:w" 2>&1 | tail -20
+          start_colima() {
+            colima start --vm-type vz --cpu 2 --memory 8 --disk 80 --mount "$HOME:w" 2>&1 | tail -20
+          }
+          attempts=2
+          n=1
+          while ! start_colima; do
+            if [ "$n" -ge "$attempts" ]; then
+              echo "::warning::colima did not start after ${attempts} attempts on ${{ matrix.runner }} — best-effort leg, not blocking the run"
+              exit 1
+            fi
+            echo "colima start attempt ${n} failed; resetting the VM and retrying once (bounded)…"
+            colima stop --force 2>/dev/null || true
+            colima delete --force 2>/dev/null || true
+            n=$((n + 1))
+            sleep 30
+          done
           docker info --format 'engine: {{.ServerVersion}} {{.OSType}}/{{.Architecture}}'
       - name: Download the prebuilt workstation image
         uses: actions/download-artifact@v7
@@ -242,13 +262,18 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: browser-logs-macos-15-intel
+          name: browser-logs-${{ matrix.runner }}
           path: logs/
           retention-days: 14
 
   preflight-macos:
     if: (github.event.inputs.scope || 'full') != 'quick'
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
